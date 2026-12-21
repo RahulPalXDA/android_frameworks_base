@@ -609,7 +609,16 @@ public class TaskStackView extends FrameLayout implements TaskStack.TaskStackCal
 
         Task t = mStack.getTasks().get(mFocusedTaskIndex);
         TaskView tv = getChildViewForTask(t);
-        tv.dismissTask();
+        if (tv != null) {
+            tv.dismissTask();
+        }
+    }
+
+    /** Dismisses all tasks in the stack. */
+    public void dismissAllTasks() {
+        if (mStack != null) {
+            mStack.removeAllTasks();
+        }
     }
 
     /** Resets the focused task. */

@@ -19,6 +19,7 @@ package com.android.systemui.statusbar.phone;
 import android.content.Context;
 import android.content.res.Configuration;
 import android.graphics.drawable.Drawable;
+import android.os.UserManager;
 import android.util.AttributeSet;
 import android.util.TypedValue;
 import android.view.View;
@@ -104,11 +105,18 @@ public class KeyguardStatusBarView extends RelativeLayout {
     }
 
     private void updateVisibilities() {
-        if (mMultiUserSwitch.getParent() != this && !mKeyguardUserSwitcherShowing) {
+        final boolean showMultiUser = UserManager.supportsMultipleUsers();
+        if (!showMultiUser) {
+            mMultiUserSwitch.setVisibility(View.GONE);
+            if (mMultiUserSwitch.getParent() == this) {
+                removeView(mMultiUserSwitch);
+            }
+        } else if (mMultiUserSwitch.getParent() != this && !mKeyguardUserSwitcherShowing) {
             if (mMultiUserSwitch.getParent() != null) {
                 getOverlay().remove(mMultiUserSwitch);
             }
             addView(mMultiUserSwitch, 0);
+            mMultiUserSwitch.setVisibility(View.VISIBLE);
         } else if (mMultiUserSwitch.getParent() == this && mKeyguardUserSwitcherShowing) {
             removeView(mMultiUserSwitch);
         }
@@ -121,7 +129,8 @@ public class KeyguardStatusBarView extends RelativeLayout {
     private void updateSystemIconsLayoutParams() {
         RelativeLayout.LayoutParams lp =
                 (LayoutParams) mSystemIconsSuperContainer.getLayoutParams();
-        int marginEnd = mKeyguardUserSwitcherShowing ? mSystemIconsSwitcherHiddenExpandedMargin : 0;
+        int marginEnd = (mKeyguardUserSwitcherShowing || !UserManager.supportsMultipleUsers())
+                ? mSystemIconsSwitcherHiddenExpandedMargin : 0;
         if (marginEnd != lp.getMarginEnd()) {
             lp.setMarginEnd(marginEnd);
             mSystemIconsSuperContainer.setLayoutParams(lp);
@@ -129,7 +138,8 @@ public class KeyguardStatusBarView extends RelativeLayout {
     }
 
     private void updateUserSwitcher() {
-        boolean keyguardSwitcherAvailable = mKeyguardUserSwitcher != null;
+        boolean keyguardSwitcherAvailable =
+                UserManager.supportsMultipleUsers() && mKeyguardUserSwitcher != null;
         mMultiUserSwitch.setClickable(keyguardSwitcherAvailable);
         mMultiUserSwitch.setFocusable(keyguardSwitcherAvailable);
         mMultiUserSwitch.setKeyguardMode(keyguardSwitcherAvailable);
@@ -191,6 +201,9 @@ public class KeyguardStatusBarView extends RelativeLayout {
     }
 
     private void animateNextLayoutChange() {
+        if (!UserManager.supportsMultipleUsers()) {
+            return;
+        }
         final int systemIconsCurrentX = mSystemIconsSuperContainer.getLeft();
         final boolean userSwitcherVisible = mMultiUserSwitch.getParent() == this;
         getViewTreeObserver().addOnPreDrawListener(new ViewTreeObserver.OnPreDrawListener() {

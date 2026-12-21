@@ -260,11 +260,26 @@ public class QSTileView extends ViewGroup {
     }
 
     public Drawable newTileBackground() {
+        android.graphics.drawable.GradientDrawable focus =
+                new android.graphics.drawable.GradientDrawable();
+        focus.setShape(android.graphics.drawable.GradientDrawable.RECTANGLE);
+        focus.setCornerRadius(mContext.getResources().getDisplayMetrics().density * 6f);
+        focus.setColor(0x331E88E5);
+        focus.setStroke(Math.max(1, Math.round(
+                mContext.getResources().getDisplayMetrics().density * 2f)), 0xFF90CAF9);
+
         final int[] attrs = new int[] { android.R.attr.selectableItemBackgroundBorderless };
         final TypedArray ta = mContext.obtainStyledAttributes(attrs);
-        final Drawable d = ta.getDrawable(0);
+        final Drawable ripple = ta.getDrawable(0);
         ta.recycle();
-        return d;
+
+        android.graphics.drawable.StateListDrawable sld =
+                new android.graphics.drawable.StateListDrawable();
+        sld.addState(new int[] { android.R.attr.state_focused }, focus);
+        if (ripple != null) {
+            sld.addState(new int[] {}, ripple);
+        }
+        return sld;
     }
 
     private View labelView() {

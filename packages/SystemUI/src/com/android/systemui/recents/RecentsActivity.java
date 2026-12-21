@@ -17,490 +17,396 @@
 package com.android.systemui.recents;
 
 import android.app.Activity;
-import android.app.ActivityOptions;
-import android.app.SearchManager;
-import android.appwidget.AppWidgetManager;
-import android.appwidget.AppWidgetProviderInfo;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.Drawable;
+import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.os.SystemClock;
 import android.os.UserHandle;
+import android.text.TextUtils;
+import android.util.TypedValue;
+import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.View;
-import android.view.ViewStub;
-import android.widget.Toast;
+import android.view.ViewGroup;
+import android.widget.AdapterView;
+import android.widget.BaseAdapter;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.ListView;
+import android.widget.TextView;
 
 import com.android.internal.logging.MetricsLogger;
-import com.android.systemui.Prefs;
-import com.android.systemui.R;
 import com.android.systemui.recents.misc.Console;
-import com.android.systemui.recents.misc.DebugTrigger;
-import com.android.systemui.recents.misc.ReferenceCountedTrigger;
 import com.android.systemui.recents.misc.SystemServicesProxy;
 import com.android.systemui.recents.model.RecentsTaskLoadPlan;
 import com.android.systemui.recents.model.RecentsTaskLoader;
 import com.android.systemui.recents.model.Task;
 import com.android.systemui.recents.model.TaskStack;
-import com.android.systemui.recents.views.DebugOverlayView;
-import com.android.systemui.recents.views.RecentsView;
-import com.android.systemui.recents.views.SystemBarScrimViews;
-import com.android.systemui.recents.views.ViewAnimation;
-import cyanogenmod.providers.CMSettings;
 
-import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 
 /**
- * The main Recents activity that is started from AlternateRecentsComponent.
+ * Lightweight icon-and-label Recents switcher tuned for QVGA (240x320),
+ * low-RAM (512 MiB), and physical D-pad / T9 keypad navigation.
  */
-public class RecentsActivity extends Activity implements RecentsView.RecentsViewCallbacks,
-        RecentsAppWidgetHost.RecentsAppWidgetHostCallbacks,
-        DebugOverlayView.DebugOverlayViewCallbacks {
+public class RecentsActivity extends Activity {
+
+    private static final int MAX_VISIBLE_TASKS = 16;
+
+    // Opaque high-contrast palette so focus is unmistakable and blending is skipped on RGB565
+    private static final int COLOR_BG = 0xFF0E1318;
+    private static final int COLOR_BAR_BG = 0xFF161D26;
+    private static final int COLOR_DIVIDER = 0xFF2B3746;
+    private static final int COLOR_HEADER_TEXT = 0xFFECEFF1;
+    private static final int COLOR_MUTED_TEXT = 0xFF90A4AE;
+    private static final int COLOR_HINT_TEXT = 0xFFB0BEC5;
+    private static final int COLOR_ROW_NORMAL_FILL = 0xFF182029;
+    private static final int COLOR_ROW_NORMAL_STROKE = 0xFF26323F;
+    private static final int COLOR_ROW_NORMAL_TEXT = 0xFFCFD8DC;
+    private static final int COLOR_ROW_FOCUS_FILL = 0xFF1E88E5;
+    private static final int COLOR_ROW_FOCUS_STROKE = 0xFF90CAF9;
+    private static final int COLOR_ROW_FOCUS_TEXT = 0xFFFFFFFF;
 
     RecentsConfiguration mConfig;
     long mLastTabKeyEventTime;
 
-    // Top level views
-    RecentsView mRecentsView;
-    SystemBarScrimViews mScrimViews;
-    ViewStub mEmptyViewStub;
-    ViewStub mDebugOverlayStub;
-    View mEmptyView;
-    DebugOverlayView mDebugOverlay;
+    private final ArrayList<Task> mTasks = new ArrayList<Task>();
+    private TaskListAdapter mAdapter;
+    private ListView mListView;
+    private TextView mCountView;
+    private TextView mEmptyView;
+    private int mSelectedIndex = 0;
 
-    // Resize task debug
-    RecentsResizeTaskDialog mResizeTaskDebugDialog;
-
-    // Search AppWidget
-    AppWidgetProviderInfo mSearchWidgetInfo;
-    RecentsAppWidgetHost mAppWidgetHost;
-    RecentsAppWidgetHostView mSearchWidgetHostView;
-
-    // Runnables to finish the Recents activity
-    FinishRecentsRunnable mFinishLaunchHomeRunnable;
-
-    // Runnable to be executed after we paused ourselves
-    Runnable mAfterPauseRunnable;
-
-    private ReferenceCountedTrigger mExitTrigger;
-
-    /**
-     * A common Runnable to finish Recents either by calling finish() (with a custom animation) or
-     * launching Home with some ActivityOptions.  Generally we always launch home when we exit
-     * Recents rather than just finishing the activity since we don't know what is behind Recents in
-     * the task stack.  The only case where we finish() directly is when we are cancelling the full
-     * screen transition from the app.
-     */
-    class FinishRecentsRunnable implements Runnable {
-        Intent mLaunchIntent;
-        ActivityOptions mLaunchOpts;
-        boolean mAbort = false;
-
-        /**
-         * Creates a finish runnable that starts the specified intent, using the given
-         * ActivityOptions.
-         */
-        public FinishRecentsRunnable(Intent launchIntent, ActivityOptions opts) {
-            mLaunchIntent = launchIntent;
-            mLaunchOpts = opts;
-        }
-
-        public void setAbort(boolean run) {
-            this.mAbort = run;
-        }
-
-        @Override
-        public void run() {
-            if (mAbort) {
-                return;
-            }
-            // Finish Recents
-            if (mLaunchIntent != null) {
-                try {
-                    if (mLaunchOpts != null) {
-                        startActivityAsUser(mLaunchIntent, mLaunchOpts.toBundle(), UserHandle.CURRENT);
-                    } else {
-                        startActivityAsUser(mLaunchIntent, UserHandle.CURRENT);
-                    }
-                } catch (Exception e) {
-                    Console.logError(RecentsActivity.this,
-                            getString(R.string.recents_launch_error_message, "Home"));
-                }
-            } else {
-                finish();
-                overridePendingTransition(R.anim.recents_to_launcher_enter,
-                        R.anim.recents_to_launcher_exit);
-            }
-        }
-    }
-
-    /**
-     * Broadcast receiver to handle messages from AlternateRecentsComponent.
-     */
+    /** Broadcast receiver to handle messages from AlternateRecentsComponent. */
     final BroadcastReceiver mServiceBroadcastReceiver = new BroadcastReceiver() {
         @Override
         public void onReceive(Context context, Intent intent) {
             String action = intent.getAction();
-            if (action.equals(Recents.ACTION_HIDE_RECENTS_ACTIVITY)) {
+            if (Recents.ACTION_HIDE_RECENTS_ACTIVITY.equals(action)) {
                 if (intent.getBooleanExtra(Recents.EXTRA_TRIGGERED_FROM_ALT_TAB, false)) {
-                    // If we are hiding from releasing Alt-Tab, dismiss Recents to the focused app
-                    dismissRecentsToFocusedTaskOrHome(false);
+                    launchSelectedTaskOrHome();
                 } else if (intent.getBooleanExtra(Recents.EXTRA_TRIGGERED_FROM_HOME_KEY, false)) {
-                    // Otherwise, dismiss Recents to Home
-                    dismissRecentsToHomeRaw(true);
-                } else {
-                    // Do nothing
+                    dismissRecentsToHome();
                 }
-            } else if (action.equals(Recents.ACTION_TOGGLE_RECENTS_ACTIVITY)) {
-                // If we are toggling Recents, then first unfilter any filtered stacks first
-                dismissRecentsToFocusedTaskOrHome(true);
-            } else if (action.equals(Recents.ACTION_START_ENTER_ANIMATION)) {
-                // Trigger the enter animation
-                onEnterAnimationTriggered();
-                // Notify the fallback receiver that we have successfully got the broadcast
-                // See AlternateRecentsComponent.onAnimationStarted()
+            } else if (Recents.ACTION_TOGGLE_RECENTS_ACTIVITY.equals(action)) {
+                launchSelectedTaskOrHome();
+            } else if (Recents.ACTION_START_ENTER_ANIMATION.equals(action)) {
                 setResultCode(Activity.RESULT_OK);
             }
         }
     };
 
-    /**
-     * Broadcast receiver to handle messages from the system
-     */
+    /** Broadcast receiver to handle screen-off dismissal. */
     final BroadcastReceiver mSystemBroadcastReceiver = new BroadcastReceiver() {
         @Override
         public void onReceive(Context context, Intent intent) {
-            String action = intent.getAction();
-            if (action.equals(Intent.ACTION_SCREEN_OFF)) {
-                // When the screen turns off, dismiss Recents to Home
-                dismissRecentsToHome(false);
-            } else if (action.equals(SearchManager.INTENT_GLOBAL_SEARCH_ACTIVITY_CHANGED)) {
-                // When the search activity changes, update the search widget view
-                SystemServicesProxy ssp = RecentsTaskLoader.getInstance().getSystemServicesProxy();
-                mSearchWidgetInfo = ssp.getOrBindSearchAppWidget(context, mAppWidgetHost);
-                refreshSearchWidgetView();
+            if (Intent.ACTION_SCREEN_OFF.equals(intent.getAction())) {
+                dismissRecentsToHome();
             }
         }
     };
 
-    /**
-     * A custom debug trigger to listen for a debug key chord.
-     */
-    final DebugTrigger mDebugTrigger = new DebugTrigger(new Runnable() {
-        @Override
-        public void run() {
-            onDebugModeTriggered();
-        }
-    });
+    private int dp(int value) {
+        return Math.round(TypedValue.applyDimension(
+                TypedValue.COMPLEX_UNIT_DIP, value, getResources().getDisplayMetrics()));
+    }
 
-    /** Updates the set of recent tasks */
-    void updateRecentsTasks() {
-        // If AlternateRecentsComponent has preloaded a load plan, then use that to prevent
-        // reconstructing the task stack
+    private View buildContentView() {
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(COLOR_BG);
+        root.setLayoutParams(new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        // Compact header bar
+        LinearLayout header = new LinearLayout(this);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setBackgroundColor(COLOR_BAR_BG);
+        header.setPadding(dp(8), dp(4), dp(8), dp(4));
+
+        TextView title = new TextView(this);
+        title.setText("Recent Apps");
+        title.setTextColor(COLOR_HEADER_TEXT);
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        title.setTypeface(Typeface.DEFAULT_BOLD);
+        LinearLayout.LayoutParams titleLp = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        header.addView(title, titleLp);
+
+        mCountView = new TextView(this);
+        mCountView.setTextColor(COLOR_MUTED_TEXT);
+        mCountView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        header.addView(mCountView);
+
+        root.addView(header, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(28)));
+
+        View topDivider = new View(this);
+        topDivider.setBackgroundColor(COLOR_DIVIDER);
+        root.addView(topDivider, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Math.max(1, dp(1))));
+
+        // Scrollable icon-only list (no screenshot thumbnails)
+        mListView = new ListView(this);
+        mListView.setBackgroundColor(Color.TRANSPARENT);
+        mListView.setDivider(new ColorDrawable(Color.TRANSPARENT));
+        mListView.setDividerHeight(dp(4));
+        mListView.setSelector(new ColorDrawable(Color.TRANSPARENT));
+        mListView.setPadding(dp(6), dp(4), dp(6), dp(4));
+        mListView.setClipToPadding(false);
+        mListView.setFocusable(false);
+        mListView.setFocusableInTouchMode(false);
+        mListView.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        mListView.setCacheColorHint(Color.TRANSPARENT);
+        mAdapter = new TaskListAdapter();
+        mListView.setAdapter(mAdapter);
+        mListView.setOnItemClickListener(new AdapterView.OnItemClickListener() {
+            @Override
+            public void onItemClick(AdapterView<?> parent, View view, int position, long id) {
+                mSelectedIndex = position;
+                launchTaskAt(position);
+            }
+        });
+        root.addView(mListView, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        // Empty state
+        mEmptyView = new TextView(this);
+        mEmptyView.setText("No recent apps");
+        mEmptyView.setTextColor(COLOR_MUTED_TEXT);
+        mEmptyView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        mEmptyView.setGravity(Gravity.CENTER);
+        mEmptyView.setVisibility(View.GONE);
+        root.addView(mEmptyView, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        View bottomDivider = new View(this);
+        bottomDivider.setBackgroundColor(COLOR_DIVIDER);
+        root.addView(bottomDivider, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Math.max(1, dp(1))));
+
+        // Compact keypad hint bar
+        TextView hint = new TextView(this);
+        hint.setText("OK:Open  *:Close  #:All");
+        hint.setTextColor(COLOR_HINT_TEXT);
+        hint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10);
+        hint.setGravity(Gravity.CENTER);
+        hint.setBackgroundColor(COLOR_BAR_BG);
+        hint.setSingleLine(true);
+        root.addView(hint, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(22)));
+
+        return root;
+    }
+
+    private void updateRecentsTasks() {
         RecentsTaskLoader loader = RecentsTaskLoader.getInstance();
         RecentsTaskLoadPlan plan = Recents.consumeInstanceLoadPlan();
         if (plan == null) {
             plan = loader.createLoadPlan(this);
         }
-
-        // Start loading tasks according to the load plan
         if (!plan.hasTasks()) {
             loader.preloadTasks(plan, mConfig.launchedFromHome);
         }
+
+        // Load only app icons/labels; never allocate heavyweight screenshot thumbnails.
         RecentsTaskLoadPlan.Options loadOpts = new RecentsTaskLoadPlan.Options();
         loadOpts.runningTaskId = mConfig.launchedToTaskId;
-        loadOpts.numVisibleTasks = mConfig.launchedNumVisibleTasks;
-        loadOpts.numVisibleTaskThumbnails = mConfig.launchedNumVisibleThumbnails;
+        loadOpts.numVisibleTasks = MAX_VISIBLE_TASKS;
+        loadOpts.numVisibleTaskThumbnails = 0;
+        loadOpts.loadIcons = true;
+        loadOpts.loadThumbnails = false;
         loader.loadTasks(this, plan, loadOpts);
 
+        mTasks.clear();
         ArrayList<TaskStack> stacks = plan.getAllTaskStacks();
-        mConfig.launchedWithNoRecentTasks = !plan.hasTasks();
-        mRecentsView.setTaskStacks(stacks);
-
-        // Create the home intent runnable
-        Intent homeIntent = new Intent(Intent.ACTION_MAIN, null);
-        homeIntent.addCategory(Intent.CATEGORY_HOME);
-        homeIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK |
-                Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
-        mFinishLaunchHomeRunnable = new FinishRecentsRunnable(homeIntent,
-            ActivityOptions.makeCustomAnimation(this,
-                 R.anim.recents_to_search_launcher_enter,
-                    R.anim.recents_to_search_launcher_exit));
-
-        // Mark the task that is the launch target
-        int taskStackCount = stacks.size();
-        int launchTaskIndexInStack = 0;
-        if (mConfig.launchedToTaskId != -1) {
-            for (int i = 0; i < taskStackCount; i++) {
-                TaskStack stack = stacks.get(i);
-                ArrayList<Task> tasks = stack.getTasks();
-                int taskCount = tasks.size();
-                for (int j = 0; j < taskCount; j++) {
-                    Task t = tasks.get(j);
-                    if (t.key.id == mConfig.launchedToTaskId) {
-                        t.isLaunchTarget = true;
-                        launchTaskIndexInStack = tasks.size() - j - 1;
-                        break;
-                    }
+        for (int s = stacks.size() - 1; s >= 0; s--) {
+            ArrayList<Task> stackTasks = stacks.get(s).getTasks();
+            // TaskStack is ordered oldest -> newest; reverse so newest is at index 0.
+            for (int i = stackTasks.size() - 1; i >= 0; i--) {
+                Task t = stackTasks.get(i);
+                if (t.key.id == mConfig.launchedToTaskId) {
+                    t.isLaunchTarget = true;
                 }
+                mTasks.add(t);
             }
         }
 
-        // Update the top level view's visibilities
-        if (mConfig.launchedWithNoRecentTasks) {
-            if (mEmptyView == null) {
-                mEmptyView = mEmptyViewStub.inflate();
-            }
+        mConfig.launchedWithNoRecentTasks = mTasks.isEmpty();
+
+        // When opened from inside an app, pre-select the previous app for fast toggling.
+        if (!mConfig.launchedFromHome && mTasks.size() > 1
+                && mTasks.get(0).key.id == mConfig.launchedToTaskId) {
+            mSelectedIndex = 1;
+        } else {
+            mSelectedIndex = 0;
+        }
+
+        refreshListUi();
+        MetricsLogger.histogram(this, "overview_task_count", mTasks.size());
+    }
+
+    private void refreshListUi() {
+        int count = mTasks.size();
+        mCountView.setText(String.valueOf(count));
+        if (count == 0) {
+            mListView.setVisibility(View.GONE);
             mEmptyView.setVisibility(View.VISIBLE);
-            mEmptyView.setOnClickListener(new View.OnClickListener() {
-                @Override
-                public void onClick(View view) {
-                    dismissRecentsToHome(true);
-                }
-            });
-            mRecentsView.setSearchBarVisibility(View.GONE);
-        } else {
-            if (mEmptyView != null) {
-                mEmptyView.setVisibility(View.GONE);
-                mEmptyView.setOnClickListener(null);
-            }
-            if (!mConfig.searchBarEnabled) {
-                mRecentsView.setSearchBarVisibility(View.GONE);
-            } else {
-                if (mRecentsView.hasValidSearchBar()) {
-                    mRecentsView.setSearchBarVisibility(View.VISIBLE);
-                } else {
-                    refreshSearchWidgetView();
-                }
-            }
+            mSelectedIndex = 0;
+            return;
         }
-
-        // Animate the SystemUI scrims into view
-        mScrimViews.prepareEnterRecentsAnimation();
-
-        // Keep track of whether we launched from the nav bar button or via alt-tab
-        if (mConfig.launchedWithAltTab) {
-            MetricsLogger.count(this, "overview_trigger_alttab", 1);
-        } else {
-            MetricsLogger.count(this, "overview_trigger_nav_btn", 1);
+        if (mSelectedIndex >= count) {
+            mSelectedIndex = count - 1;
         }
-        // Keep track of whether we launched from an app or from home
-        if (mConfig.launchedFromAppWithThumbnail) {
-            MetricsLogger.count(this, "overview_source_app", 1);
-            // If from an app, track the stack index of the app in the stack (for affiliated tasks)
-            MetricsLogger.histogram(this, "overview_source_app_index", launchTaskIndexInStack);
-        } else {
-            MetricsLogger.count(this, "overview_source_home", 1);
+        if (mSelectedIndex < 0) {
+            mSelectedIndex = 0;
         }
-        // Keep track of the total stack task count
-        int taskCount = 0;
-        for (int i = 0; i < stacks.size(); i++) {
-            TaskStack stack = stacks.get(i);
-            taskCount += stack.getTaskCount();
-        }
-        MetricsLogger.histogram(this, "overview_task_count", taskCount);
+        mEmptyView.setVisibility(View.GONE);
+        mListView.setVisibility(View.VISIBLE);
+        mAdapter.notifyDataSetChanged();
+        mListView.setSelection(mSelectedIndex);
     }
 
-    /** Dismisses recents if we are already visible and the intent is to toggle the recents view */
-    boolean dismissRecentsToFocusedTaskOrHome(boolean checkFilteredStackState) {
+    private void moveSelection(int delta) {
+        int count = mTasks.size();
+        if (count == 0) {
+            return;
+        }
+        mSelectedIndex = (mSelectedIndex + delta + count) % count;
+        mAdapter.notifyDataSetChanged();
+        mListView.smoothScrollToPosition(mSelectedIndex);
+    }
+
+    private String getTaskLabel(Task task) {
+        if (!TextUtils.isEmpty(task.activityLabel)) {
+            return task.activityLabel;
+        }
+        if (task.key != null && task.key.baseIntent != null
+                && task.key.baseIntent.getComponent() != null) {
+            return task.key.baseIntent.getComponent().getPackageName();
+        }
+        return "App";
+    }
+
+    private void launchTaskAt(int index) {
+        if (index < 0 || index >= mTasks.size()) {
+            dismissRecentsToHome();
+            return;
+        }
+        Task task = mTasks.get(index);
         SystemServicesProxy ssp = RecentsTaskLoader.getInstance().getSystemServicesProxy();
-        if (ssp.isRecentsTopMost(ssp.getTopMostTask(), null)) {
-            // If we currently have filtered stacks, then unfilter those first
-            if (checkFilteredStackState &&
-                mRecentsView.unfilterFilteredStacks()) return true;
-            // If we have a focused Task, launch that Task now
-            if (mRecentsView.launchFocusedTask()) return true;
-            // If we launched from Home, then return to Home
-            if (mConfig.launchedFromHome) {
-                dismissRecentsToHomeRaw(true);
-                return true;
-            }
-            // Otherwise, try and return to the Task that Recents was launched from
-            if (mRecentsView.launchPreviousTask()) return true;
-            // If none of the other cases apply, then just go Home
-            dismissRecentsToHomeRaw(true);
-            return true;
+        if (!ssp.startActivityFromRecents(this, task.key.id, getTaskLabel(task), null)) {
+            dismissRecentsToHome();
+            return;
         }
-        return false;
-    }
-
-    @Override
-    public void onWindowFocusChanged(boolean hasFocus) {
-        super.onWindowFocusChanged(hasFocus);
-        if (!hasFocus && mExitTrigger != null && mExitTrigger.getCount() > 0) {
-            // we are animating recents out and the window has lost focus during the
-            // animation. we need to stop everything we're doing now and get out
-            // without any animations (since we were already animating)
-            mFinishLaunchHomeRunnable.setAbort(true);
-            finish();
-            overridePendingTransition(0, 0);
-        }
-    }
-
-    /** Dismisses Recents directly to Home. */
-    void dismissRecentsToHomeRaw(boolean animated) {
-        if (animated) {
-            mExitTrigger = new ReferenceCountedTrigger(this,
-                    null, mFinishLaunchHomeRunnable, null);
-            mRecentsView.startExitToHomeAnimation(
-                    new ViewAnimation.TaskViewExitContext(mExitTrigger));
-        } else {
-            mFinishLaunchHomeRunnable.run();
-        }
-    }
-
-    /** Dismisses Recents directly to Home without transition animation. */
-    void dismissRecentsToHomeWithoutTransitionAnimation() {
         finish();
         overridePendingTransition(0, 0);
     }
 
-    /** Dismisses Recents directly to Home if we currently aren't transitioning. */
-    boolean dismissRecentsToHome(boolean animated) {
-        SystemServicesProxy ssp = RecentsTaskLoader.getInstance().getSystemServicesProxy();
-        if (ssp.isRecentsTopMost(ssp.getTopMostTask(), null)) {
-            // Return to Home
-            dismissRecentsToHomeRaw(animated);
-            return true;
+    private void launchSelectedTaskOrHome() {
+        if (mTasks.isEmpty()) {
+            dismissRecentsToHome();
+        } else {
+            launchTaskAt(mSelectedIndex);
         }
-        return false;
     }
 
-    /** Called with the activity is first created. */
+    private void dismissSelectedTask() {
+        if (mTasks.isEmpty()) {
+            return;
+        }
+        Task task = mTasks.remove(mSelectedIndex);
+        SystemServicesProxy ssp = RecentsTaskLoader.getInstance().getSystemServicesProxy();
+        ssp.removeTask(task.key.id);
+        MetricsLogger.histogram(this, "overview_task_dismissed_source",
+                Constants.Metrics.DismissSourceKeyboard);
+        if (mTasks.isEmpty()) {
+            dismissRecentsToHome();
+        } else {
+            refreshListUi();
+        }
+    }
+
+    private void dismissAllTasks() {
+        SystemServicesProxy ssp = RecentsTaskLoader.getInstance().getSystemServicesProxy();
+        for (int i = 0; i < mTasks.size(); i++) {
+            ssp.removeTask(mTasks.get(i).key.id);
+        }
+        mTasks.clear();
+        dismissRecentsToHome();
+    }
+
+    private void dismissRecentsToHome() {
+        Intent homeIntent = new Intent(Intent.ACTION_MAIN, null);
+        homeIntent.addCategory(Intent.CATEGORY_HOME);
+        homeIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
+                | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
+        try {
+            startActivityAsUser(homeIntent, UserHandle.CURRENT);
+        } catch (Exception e) {
+            Console.logError(this, "Unable to launch Home");
+        }
+        finish();
+        overridePendingTransition(0, 0);
+    }
+
     @Override
     public void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        // For the non-primary user, ensure that the SystemServicesProxy and configuration is
-        // initialized
+        overridePendingTransition(0, 0);
         RecentsTaskLoader.initialize(this);
         SystemServicesProxy ssp = RecentsTaskLoader.getInstance().getSystemServicesProxy();
         mConfig = RecentsConfiguration.reinitialize(this, ssp);
 
-        // Initialize the widget host (the host id is static and does not change)
-        mAppWidgetHost = new RecentsAppWidgetHost(this, Constants.Values.App.AppWidgetHostId);
+        setContentView(buildContentView());
 
-        // Set the Recents layout
-        setContentView(R.layout.recents);
-        mRecentsView = (RecentsView) findViewById(R.id.recents_view);
-        mRecentsView.setCallbacks(this);
-        mRecentsView.setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_STABLE |
-                View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN |
-                View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
-        mEmptyViewStub = (ViewStub) findViewById(R.id.empty_view_stub);
-        mDebugOverlayStub = (ViewStub) findViewById(R.id.debug_overlay_stub);
-        mScrimViews = new SystemBarScrimViews(this, mConfig);
-        inflateDebugOverlay();
-
-        // Bind the search app widget when we first start up
-        mSearchWidgetInfo = ssp.getOrBindSearchAppWidget(this, mAppWidgetHost);
-
-        // Register the broadcast receiver to handle messages when the screen is turned off
         IntentFilter filter = new IntentFilter();
         filter.addAction(Intent.ACTION_SCREEN_OFF);
-        filter.addAction(SearchManager.INTENT_GLOBAL_SEARCH_ACTIVITY_CHANGED);
         registerReceiver(mSystemBroadcastReceiver, filter);
-    }
-
-    /** Inflates the debug overlay if debug mode is enabled. */
-    void inflateDebugOverlay() {
-        if (!Constants.DebugFlags.App.EnableDebugMode) return;
-
-        if (mConfig.debugModeEnabled && mDebugOverlay == null) {
-            // Inflate the overlay and seek bars
-            mDebugOverlay = (DebugOverlayView) mDebugOverlayStub.inflate();
-            mDebugOverlay.setCallbacks(this);
-            mRecentsView.setDebugOverlay(mDebugOverlay);
-        }
     }
 
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
-
-        // Clear any debug rects
-        if (mDebugOverlay != null) {
-            mDebugOverlay.clear();
-        }
     }
 
     @Override
     protected void onStart() {
         super.onStart();
+        overridePendingTransition(0, 0);
         MetricsLogger.visible(this, MetricsLogger.OVERVIEW_ACTIVITY);
         RecentsTaskLoader loader = RecentsTaskLoader.getInstance();
         SystemServicesProxy ssp = loader.getSystemServicesProxy();
         Recents.notifyVisibilityChanged(this, ssp, true);
 
-        // Register the broadcast receiver to handle messages from our service
         IntentFilter filter = new IntentFilter();
         filter.addAction(Recents.ACTION_HIDE_RECENTS_ACTIVITY);
         filter.addAction(Recents.ACTION_TOGGLE_RECENTS_ACTIVITY);
         filter.addAction(Recents.ACTION_START_ENTER_ANIMATION);
         registerReceiver(mServiceBroadcastReceiver, filter);
 
-        // Register any broadcast receivers for the task loader
-        loader.registerReceivers(this, mRecentsView);
-
-        // Update the recent tasks
         updateRecentsTasks();
-
-        // If this is a new instance from a configuration change, then we have to manually trigger
-        // the enter animation state, or if recents was relaunched by AM, without going through
-        // the normal mechanisms
-        boolean wasLaunchedByAm = !mConfig.launchedFromHome && !mConfig.launchedFromAppWithThumbnail;
-        if (mConfig.launchedHasConfigurationChanged || wasLaunchedByAm) {
-            onEnterAnimationTriggered();
-        }
-
-        if (!mConfig.launchedHasConfigurationChanged) {
-            mRecentsView.disableLayersForOneFrame();
-        }
-    }
-
-    @Override
-    protected void onResume() {
-        if (mConfig.searchBarEnabled && mConfig.launchedFromHome) {
-            overridePendingTransition(0, 0);
-        }
-        super.onResume();
-    }
-
-    @Override
-    protected void onPause() {
-        super.onPause();
-        if (mAfterPauseRunnable != null) {
-            mRecentsView.post(mAfterPauseRunnable);
-            mAfterPauseRunnable = null;
-        }
     }
 
     @Override
     protected void onStop() {
         super.onStop();
-
-        mExitTrigger = null;
-
         MetricsLogger.hidden(this, MetricsLogger.OVERVIEW_ACTIVITY);
         RecentsTaskLoader loader = RecentsTaskLoader.getInstance();
         SystemServicesProxy ssp = loader.getSystemServicesProxy();
         Recents.notifyVisibilityChanged(this, ssp, false);
 
-        // Notify the views that we are no longer visible
-        mRecentsView.onRecentsHidden();
-
-        // Unregister the RecentsService receiver
         unregisterReceiver(mServiceBroadcastReceiver);
 
-        // Unregister any broadcast receivers for the task loader
-        loader.unregisterReceivers();
-
-        // Workaround for b/22542869, if the RecentsActivity is started again, but without going
-        // through SystemUI, we need to reset the config launch flags to ensure that we do not
-        // wait on the system to send a signal that was never queued.
         mConfig.launchedFromHome = false;
         mConfig.launchedFromSearchHome = false;
         mConfig.launchedFromAppWithThumbnail = false;
@@ -512,38 +418,7 @@ public class RecentsActivity extends Activity implements RecentsView.RecentsView
     @Override
     protected void onDestroy() {
         super.onDestroy();
-
-        // Unregister the system broadcast receivers
         unregisterReceiver(mSystemBroadcastReceiver);
-
-        // Stop listening for widget package changes if there was one bound
-        mAppWidgetHost.stopListening();
-    }
-
-    public void onEnterAnimationTriggered() {
-        // Try and start the enter animation (or restart it on configuration changed)
-        ReferenceCountedTrigger t = new ReferenceCountedTrigger(this, null, null, null);
-        ViewAnimation.TaskViewEnterContext ctx = new ViewAnimation.TaskViewEnterContext(t);
-        mRecentsView.startEnterRecentsAnimation(ctx);
-
-        if (mSearchWidgetInfo != null) {
-            final WeakReference<RecentsAppWidgetHost.RecentsAppWidgetHostCallbacks> cbRef =
-                    new WeakReference<RecentsAppWidgetHost.RecentsAppWidgetHostCallbacks>(
-                            RecentsActivity.this);
-            ctx.postAnimationTrigger.addLastDecrementRunnable(new Runnable() {
-                @Override
-                public void run() {
-                    // Start listening for widget package changes if there is one bound
-                    RecentsAppWidgetHost.RecentsAppWidgetHostCallbacks cb = cbRef.get();
-                    if (cb != null) {
-                        mAppWidgetHost.startListening(cb);
-                    }
-                }
-            });
-        }
-
-        // Animate the SystemUI scrim views
-        mScrimViews.startEnterRecentsAnimation();
     }
 
     @Override
@@ -558,162 +433,123 @@ public class RecentsActivity extends Activity implements RecentsView.RecentsView
     public boolean onKeyDown(int keyCode, KeyEvent event) {
         switch (keyCode) {
             case KeyEvent.KEYCODE_TAB: {
-                boolean hasRepKeyTimeElapsed = (SystemClock.elapsedRealtime() -
-                        mLastTabKeyEventTime) > mConfig.altTabKeyDelay;
-                if (event.getRepeatCount() <= 0 || hasRepKeyTimeElapsed) {
-                    // Focus the next task in the stack
-                    final boolean backward = event.isShiftPressed();
-                    mRecentsView.focusNextTask(!backward);
-                    mLastTabKeyEventTime = SystemClock.elapsedRealtime();
+                long now = SystemClock.elapsedRealtime();
+                if (event.getRepeatCount() <= 0 || (now - mLastTabKeyEventTime) > 200) {
+                    moveSelection(event.isShiftPressed() ? -1 : 1);
+                    mLastTabKeyEventTime = now;
                 }
                 return true;
             }
-            case KeyEvent.KEYCODE_DPAD_UP: {
-                mRecentsView.focusNextTask(true);
+            case KeyEvent.KEYCODE_DPAD_UP:
+                moveSelection(-1);
                 return true;
-            }
-            case KeyEvent.KEYCODE_DPAD_DOWN: {
-                mRecentsView.focusNextTask(false);
+            case KeyEvent.KEYCODE_DPAD_DOWN:
+                moveSelection(1);
                 return true;
-            }
+            case KeyEvent.KEYCODE_DPAD_CENTER:
+            case KeyEvent.KEYCODE_ENTER:
+            case KeyEvent.KEYCODE_NUMPAD_ENTER:
+                launchSelectedTaskOrHome();
+                return true;
             case KeyEvent.KEYCODE_DEL:
-            case KeyEvent.KEYCODE_FORWARD_DEL: {
-                mRecentsView.dismissFocusedTask();
-                // Keep track of deletions by keyboard
-                MetricsLogger.histogram(this, "overview_task_dismissed_source",
-                        Constants.Metrics.DismissSourceKeyboard);
+            case KeyEvent.KEYCODE_FORWARD_DEL:
+            case KeyEvent.KEYCODE_STAR:
+            case KeyEvent.KEYCODE_DPAD_LEFT:
+                dismissSelectedTask();
                 return true;
-            }
+            case KeyEvent.KEYCODE_POUND:
+            case KeyEvent.KEYCODE_MENU:
+                dismissAllTasks();
+                return true;
             default:
-                break;
+                return super.onKeyDown(keyCode, event);
         }
-        // Pass through the debug trigger
-        mDebugTrigger.onKeyEvent(keyCode);
-        return super.onKeyDown(keyCode, event);
-    }
-
-    @Override
-    public void onUserInteraction() {
-        mRecentsView.onUserInteraction();
     }
 
     @Override
     public void onBackPressed() {
-        // Test mode where back does not do anything
-        if (mConfig.debugModeEnabled) return;
-
-        // Dismiss Recents to the focused Task or Home
-        dismissRecentsToFocusedTaskOrHome(true);
-    }
-
-    /** Called when debug mode is triggered */
-    public void onDebugModeTriggered() {
-        if (mConfig.developerOptionsEnabled) {
-            if (Prefs.getBoolean(this, Prefs.Key.DEBUG_MODE_ENABLED, false /* boolean */)) {
-                // Disable the debug mode
-                Prefs.remove(this, Prefs.Key.DEBUG_MODE_ENABLED);
-                mConfig.debugModeEnabled = false;
-                inflateDebugOverlay();
-                if (mDebugOverlay != null) {
-                    mDebugOverlay.disable();
-                }
-            } else {
-                // Enable the debug mode
-                Prefs.putBoolean(this, Prefs.Key.DEBUG_MODE_ENABLED, true);
-                mConfig.debugModeEnabled = true;
-                inflateDebugOverlay();
-                if (mDebugOverlay != null) {
-                    mDebugOverlay.enable();
-                }
+        if (mConfig.launchedFromHome || mTasks.isEmpty()) {
+            dismissRecentsToHome();
+            return;
+        }
+        // Return to the app Recents was launched from if still present.
+        for (int i = 0; i < mTasks.size(); i++) {
+            if (mTasks.get(i).key.id == mConfig.launchedToTaskId) {
+                launchTaskAt(i);
+                return;
             }
-            Toast.makeText(this, "Debug mode (" + Constants.Values.App.DebugModeVersion + ") " +
-                (mConfig.debugModeEnabled ? "Enabled" : "Disabled") + ", please restart Recents now",
-                Toast.LENGTH_SHORT).show();
         }
+        dismissRecentsToHome();
     }
 
-
-    /**** RecentsResizeTaskDialog ****/
-
-    private RecentsResizeTaskDialog getResizeTaskDebugDialog() {
-        if (mResizeTaskDebugDialog == null) {
-            mResizeTaskDebugDialog = new RecentsResizeTaskDialog(getFragmentManager(), this);
+    private final class TaskListAdapter extends BaseAdapter {
+        @Override
+        public int getCount() {
+            return mTasks.size();
         }
-        return mResizeTaskDebugDialog;
-    }
 
-    @Override
-    public void onTaskResize(Task t) {
-        getResizeTaskDebugDialog().showResizeTaskDialog(t, mRecentsView);
-    }
-
-    /**** RecentsView.RecentsViewCallbacks Implementation ****/
-
-    @Override
-    public void onExitToHomeAnimationTriggered() {
-        // Animate the SystemUI scrim views out
-        mScrimViews.startExitRecentsAnimation();
-    }
-
-    @Override
-    public void onTaskViewClicked() {
-    }
-
-    @Override
-    public void onTaskLaunchFailed() {
-        // Return to Home
-        dismissRecentsToHomeRaw(true);
-    }
-
-    @Override
-    public void onAllTaskViewsDismissed() {
-        mFinishLaunchHomeRunnable.run();
-    }
-
-    @Override
-    public void onScreenPinningRequest() {
-        RecentsTaskLoader loader = RecentsTaskLoader.getInstance();
-        SystemServicesProxy ssp = loader.getSystemServicesProxy();
-        Recents.startScreenPinning(this, ssp);
-
-        MetricsLogger.count(this, "overview_screen_pinned", 1);
-    }
-
-    @Override
-    public void runAfterPause(Runnable r) {
-        mAfterPauseRunnable = r;
-    }
-
-    /**** RecentsAppWidgetHost.RecentsAppWidgetHostCallbacks Implementation ****/
-
-    @Override
-    public void refreshSearchWidgetView() {
-        if (mSearchWidgetInfo != null) {
-            SystemServicesProxy ssp = RecentsTaskLoader.getInstance().getSystemServicesProxy();
-            int searchWidgetId = ssp.getSearchAppWidgetId(this);
-            mSearchWidgetHostView = (RecentsAppWidgetHostView) mAppWidgetHost.createView(
-                    this, searchWidgetId, mSearchWidgetInfo);
-            Bundle opts = new Bundle();
-            opts.putInt(AppWidgetManager.OPTION_APPWIDGET_HOST_CATEGORY,
-                    AppWidgetProviderInfo.WIDGET_CATEGORY_SEARCHBOX);
-            mSearchWidgetHostView.updateAppWidgetOptions(opts);
-            // Set the padding to 0 for this search widget
-            mSearchWidgetHostView.setPadding(0, 0, 0, 0);
-            mRecentsView.setSearchBar(mSearchWidgetHostView);
-        } else {
-            mRecentsView.setSearchBar(null);
+        @Override
+        public Task getItem(int position) {
+            return mTasks.get(position);
         }
-    }
 
-    /**** DebugOverlayView.DebugOverlayViewCallbacks ****/
+        @Override
+        public long getItemId(int position) {
+            return mTasks.get(position).key.id;
+        }
 
-    @Override
-    public void onPrimarySeekBarChanged(float progress) {
-        // Do nothing
-    }
+        @Override
+        public View getView(int position, View convertView, ViewGroup parent) {
+            LinearLayout row;
+            ImageView icon;
+            TextView label;
+            if (convertView instanceof LinearLayout) {
+                row = (LinearLayout) convertView;
+                icon = (ImageView) row.getChildAt(0);
+                label = (TextView) row.getChildAt(1);
+            } else {
+                row = new LinearLayout(RecentsActivity.this);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                row.setGravity(Gravity.CENTER_VERTICAL);
+                row.setPadding(dp(8), dp(6), dp(8), dp(6));
+                row.setMinimumHeight(dp(44));
 
-    @Override
-    public void onSecondarySeekBarChanged(float progress) {
-        // Do nothing
+                icon = new ImageView(RecentsActivity.this);
+                icon.setScaleType(ImageView.ScaleType.FIT_CENTER);
+                LinearLayout.LayoutParams iconLp = new LinearLayout.LayoutParams(dp(28), dp(28));
+                iconLp.rightMargin = dp(8);
+                row.addView(icon, iconLp);
+
+                label = new TextView(RecentsActivity.this);
+                label.setSingleLine(true);
+                label.setEllipsize(TextUtils.TruncateAt.END);
+                label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+                LinearLayout.LayoutParams labelLp = new LinearLayout.LayoutParams(
+                        0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+                row.addView(label, labelLp);
+            }
+
+            Task task = mTasks.get(position);
+            Drawable d = task.activityIcon;
+            if (d != null) {
+                icon.setImageDrawable(d);
+            } else {
+                icon.setImageResource(android.R.drawable.sym_def_app_icon);
+            }
+            label.setText(getTaskLabel(task));
+
+            boolean selected = (position == mSelectedIndex);
+            GradientDrawable bg = new GradientDrawable();
+            bg.setShape(GradientDrawable.RECTANGLE);
+            bg.setCornerRadius(dp(6));
+            bg.setColor(selected ? COLOR_ROW_FOCUS_FILL : COLOR_ROW_NORMAL_FILL);
+            bg.setStroke(Math.max(1, dp(selected ? 2 : 1)),
+                    selected ? COLOR_ROW_FOCUS_STROKE : COLOR_ROW_NORMAL_STROKE);
+            row.setBackground(bg);
+
+            label.setTextColor(selected ? COLOR_ROW_FOCUS_TEXT : COLOR_ROW_NORMAL_TEXT);
+            label.setTypeface(selected ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+            return row;
+        }
     }
 }

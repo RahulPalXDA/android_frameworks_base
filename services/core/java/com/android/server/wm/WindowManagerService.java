@@ -7511,6 +7511,12 @@ public class WindowManagerService extends IWindowManager.Stub
                 if (device.getKeyboardType() == InputDevice.KEYBOARD_TYPE_ALPHABETIC) {
                     config.keyboard = Configuration.KEYBOARD_QWERTY;
                     keyboardPresence |= presenceFlag;
+                } else if (device.getKeyboardType() == InputDevice.KEYBOARD_TYPE_NON_ALPHABETIC
+                        && (sources & InputDevice.SOURCE_KEYBOARD) == InputDevice.SOURCE_KEYBOARD
+                        && (sources & InputDevice.SOURCE_DPAD) == InputDevice.SOURCE_DPAD
+                        && config.keyboard == Configuration.KEYBOARD_NOKEYS) {
+                    config.keyboard = Configuration.KEYBOARD_12KEY;
+                    keyboardPresence |= presenceFlag;
                 }
             }
         }

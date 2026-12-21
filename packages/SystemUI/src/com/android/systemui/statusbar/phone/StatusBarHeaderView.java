@@ -33,6 +33,7 @@ import android.graphics.drawable.Drawable;
 import android.graphics.drawable.RippleDrawable;
 import android.os.Handler;
 import android.os.IRemoteCallback;
+import android.os.UserManager;
 import android.os.RemoteException;
 import android.os.UserHandle;
 import android.provider.AlarmClock;
@@ -441,6 +442,9 @@ public class StatusBarHeaderView extends RelativeLayout implements View.OnClickL
             mDockBatteryLevel.setForceShown(mExpanded && mShowBatteryTextExpanded);
             mDockBatteryLevel.setVisibility(View.VISIBLE);
         }
+        if (!UserManager.supportsMultipleUsers() && mMultiUserSwitch != null) {
+            mMultiUserSwitch.setVisibility(View.GONE);
+        }
     }
 
     private void updateSignalClusterDetachment() {
@@ -532,8 +536,9 @@ public class StatusBarHeaderView extends RelativeLayout implements View.OnClickL
     }
 
     private void updateClickTargets() {
-        mMultiUserSwitch.setClickable(mExpanded);
-        mMultiUserSwitch.setFocusable(mExpanded);
+        final boolean showMultiUser = UserManager.supportsMultipleUsers();
+        mMultiUserSwitch.setClickable(mExpanded && showMultiUser);
+        mMultiUserSwitch.setFocusable(mExpanded && showMultiUser);
         mSystemIconsSuperContainer.setClickable(mExpanded);
         mSystemIconsSuperContainer.setFocusable(mExpanded);
         mAlarmStatus.setClickable(mNextAlarm != null && mNextAlarm.getShowIntent() != null);
@@ -551,14 +556,21 @@ public class StatusBarHeaderView extends RelativeLayout implements View.OnClickL
     }
 
     private void updateMultiUserSwitch() {
+        final boolean showMultiUser = UserManager.supportsMultipleUsers();
         int marginEnd;
         int width;
-        if (mExpanded) {
+        if (!showMultiUser) {
+            marginEnd = 0;
+            width = 0;
+            mMultiUserSwitch.setVisibility(View.GONE);
+        } else if (mExpanded) {
             marginEnd = mMultiUserExpandedMargin;
             width = mMultiUserSwitchWidthExpanded;
+            mMultiUserSwitch.setVisibility(View.VISIBLE);
         } else {
             marginEnd = mMultiUserCollapsedMargin;
             width = mMultiUserSwitchWidthCollapsed;
+            mMultiUserSwitch.setVisibility(View.VISIBLE);
         }
         MarginLayoutParams lp = (MarginLayoutParams) mMultiUserSwitch.getLayoutParams();
         if (marginEnd != lp.getMarginEnd() || lp.width != width) {
@@ -722,7 +734,7 @@ public class StatusBarHeaderView extends RelativeLayout implements View.OnClickL
         target.batteryY = mSystemIconsSuperContainer.getTop() + mSystemIconsContainer.getTop();
         target.batteryLevelAlpha = getAlphaForVisibility(mBatteryLevel);
         target.settingsAlpha = getAlphaForVisibility(mSettingsContainer);
-        target.settingsTranslation = mExpanded
+        target.settingsTranslation = mExpanded || !UserManager.supportsMultipleUsers()
                 ? 0
                 : mMultiUserSwitch.getLeft() - mSettingsContainer.getLeft();
         target.signalClusterAlpha = mSignalClusterDetached ? 0f : 1f;
