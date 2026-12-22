@@ -175,6 +175,22 @@ public class StatusBarWindowView extends FrameLayout {
                     return mService.onSpacePressed();
                 }
                 break;
+            case KeyEvent.KEYCODE_STAR:
+                if (mService.isNotificationShadeOpen()) {
+                    if (!down) {
+                        mService.dismissFocusedNotification();
+                    }
+                    return true;
+                }
+                break;
+            case KeyEvent.KEYCODE_POUND:
+                if (mService.isNotificationShadeOpen()) {
+                    if (!down) {
+                        mService.clearAllNotificationsFromKey();
+                    }
+                    return true;
+                }
+                break;
             case KeyEvent.KEYCODE_VOLUME_DOWN:
             case KeyEvent.KEYCODE_VOLUME_UP:
                 if (mService.isDozing()) {

@@ -97,6 +97,7 @@ import android.view.WindowManagerGlobal;
 import android.view.ViewConfiguration;
 import android.view.ViewGroup;
 import android.view.ViewGroup.LayoutParams;
+import android.view.ViewParent;
 import android.view.ViewStub;
 import android.view.ViewTreeObserver;
 import android.view.WindowManager;
@@ -4705,6 +4706,33 @@ public class PhoneStatusBar extends BaseStatusBar implements DemoMode,
             return true;
         }
         return false;
+    }
+
+    boolean isNotificationShadeOpen() {
+        return mExpandedVisible && !mBouncerShowing
+                && mNotificationPanel != null && !mNotificationPanel.isQsExpanded()
+                && (mState == StatusBarState.SHADE || mState == StatusBarState.SHADE_LOCKED);
+    }
+
+    void dismissFocusedNotification() {
+        if (mStatusBarWindow == null || mStackScroller == null) {
+            return;
+        }
+        View v = mStatusBarWindow.findFocus();
+        while (v != null && !(v instanceof ExpandableNotificationRow)) {
+            ViewParent p = v.getParent();
+            v = (p instanceof View) ? (View) p : null;
+        }
+        if (v instanceof ExpandableNotificationRow
+                && mStackScroller.canChildBeDismissed(v)) {
+            mStackScroller.dismissViewAnimated(v, null, 0, 220);
+        }
+    }
+
+    void clearAllNotificationsFromKey() {
+        if (mStackScroller != null) {
+            clearAllNotifications();
+        }
     }
 
     public void showBouncer() {
