@@ -36,6 +36,9 @@ import android.util.Log;
 
 import com.android.systemui.R;
 
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.IOException;
 import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 
@@ -55,6 +58,8 @@ public class FlashlightController {
 
     private static final String ACTION_TURN_FLASHLIGHT_OFF =
             "com.android.systemui.action.TURN_FLASHLIGHT_OFF";
+    private static final String SYSFS_TORCH_ENABLE =
+            "/sys/class/flashlight/torch/enable";
 
     private Context mContext;
     private final CameraManager mCameraManager;
@@ -93,8 +98,16 @@ public class FlashlightController {
     public FlashlightController(Context mContext) {
         this.mContext = mContext;
         mCameraManager = (CameraManager) mContext.getSystemService(Context.CAMERA_SERVICE);
+        mUseWakeLock = mContext.getResources().getBoolean(R.bool.flashlight_use_wakelock);
+        PowerManager pm = (PowerManager) mContext.getSystemService(Context.POWER_SERVICE);
+        mWakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, TAG);
 
         String cameraId = null;
+        if (hasSysfsTorch()) {
+            mCameraId = null;
+            mTorchAvailable = true;
+            return;
+        }
         try {
             cameraId = getCameraId();
         } catch (Throwable e) {
@@ -104,14 +117,24 @@ public class FlashlightController {
             mCameraId = cameraId;
         }
 
-        mUseWakeLock = mContext.getResources().getBoolean(R.bool.flashlight_use_wakelock);
-
-        PowerManager pm = (PowerManager) mContext.getSystemService(Context.POWER_SERVICE);
-        mWakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, TAG);
-
         if (mCameraId != null) {
             ensureHandler();
             mCameraManager.registerTorchCallback(mTorchCallback, mHandler);
+        }
+    }
+
+    private static boolean hasSysfsTorch() {
+        File f = new File(SYSFS_TORCH_ENABLE);
+        return f.exists() && f.canWrite();
+    }
+
+    private static boolean writeSysfsTorch(boolean enabled) {
+        try (FileOutputStream fos = new FileOutputStream(SYSFS_TORCH_ENABLE)) {
+            fos.write(enabled ? '1' : '0');
+            return true;
+        } catch (IOException e) {
+            Log.e(TAG, "Failed writing " + SYSFS_TORCH_ENABLE, e);
+            return false;
         }
     }
 
@@ -129,15 +152,28 @@ public class FlashlightController {
                     }
                 }
 
-                try {
-                    mCameraManager.setTorchMode(mCameraId, enabled);
-                } catch (CameraAccessException e) {
-                    Log.e(TAG, "Couldn't set torch mode", e);
-                    mFlashlightEnabled = false;
-                    pendingError = true;
+                if (hasSysfsTorch()) {
+                    if (!writeSysfsTorch(enabled)) {
+                        mFlashlightEnabled = false;
+                        pendingError = true;
+                        if (mUseWakeLock && mWakeLock.isHeld()) {
+                            mWakeLock.release();
+                        }
+                    } else {
+                        ensureHandler();
+                        setListenForScreenOff(enabled);
+                    }
+                } else {
+                    try {
+                        mCameraManager.setTorchMode(mCameraId, enabled);
+                    } catch (CameraAccessException e) {
+                        Log.e(TAG, "Couldn't set torch mode", e);
+                        mFlashlightEnabled = false;
+                        pendingError = true;
 
-                    if (mUseWakeLock && mWakeLock.isHeld()) {
-                        mWakeLock.release();
+                        if (mUseWakeLock && mWakeLock.isHeld()) {
+                            mWakeLock.release();
+                        }
                     }
                 }
             }
