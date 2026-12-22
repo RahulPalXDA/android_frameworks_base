@@ -21,9 +21,50 @@
         android:clipToPadding="false"
         android:layout_height="wrap_content">
 
-    <!-- brightness -->
-    <include android:id="@+id/brightness_container"
-             layout="@layout/quick_settings_brightness_dialog"/>
+    <!-- brightness & volume sliders -->
+    <LinearLayout
+            android:id="@+id/brightness_container"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical">
+
+        <include layout="@layout/quick_settings_brightness_dialog"/>
+
+        <LinearLayout
+                android:id="@+id/volume_container"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:paddingLeft="16dp"
+                android:paddingRight="16dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+            <ImageView
+                    android:id="@+id/qs_volume_icon"
+                    android:layout_width="24dp"
+                    android:layout_height="24dp"
+                    android:layout_gravity="center_vertical"
+                    android:layout_marginEnd="8dp"
+                    android:scaleType="centerInside"
+                    android:src="@drawable/ic_volume_ringer"
+                    android:contentDescription="@null" />
+
+            <SeekBar
+                    android:id="@+id/qs_volume_slider"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:layout_gravity="center_vertical"
+                    android:paddingStart="20dp"
+                    android:paddingEnd="20dp"
+                    android:paddingTop="8dp"
+                    android:paddingBottom="8dp"
+                    android:thumb="@drawable/ic_brightness_thumb"
+                    android:splitTrack="false"
+                    android:focusable="true"
+                    android:contentDescription="@null" />
+        </LinearLayout>
+    </LinearLayout>
 
     <!-- delete target -->
     <LinearLayout

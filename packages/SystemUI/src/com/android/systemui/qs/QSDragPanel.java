@@ -32,6 +32,7 @@ import android.graphics.PointF;
 import android.graphics.PorterDuff;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
+import android.media.AudioManager;
 import android.os.Handler;
 import android.os.UserHandle;
 import android.support.v4.view.PagerAdapter;
@@ -48,6 +49,7 @@ import android.widget.BaseExpandableListAdapter;
 import android.widget.ExpandableListView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.SeekBar;
 import android.widget.TextView;
 import com.android.internal.logging.MetricsLogger;
 import com.android.systemui.FontSizeUtils;
@@ -99,6 +101,8 @@ public class QSDragPanel extends QSPanel implements View.OnDragListener, View.On
     private int mPageIndicatorHeight;
 
     private TextView mDetailRemoveButton;
+    private AudioManager mAudioManager;
+    private SeekBar mVolumeSlider;
     private DragTileRecord mDraggingRecord, mLastDragRecord;
     private ViewGroup mDetailButtons;
     private boolean mEditing;
@@ -182,6 +186,27 @@ public class QSDragPanel extends QSPanel implements View.OnDragListener, View.On
         mBrightnessController = new BrightnessController(getContext(),
                 (ImageView) mQsPanelTop.getBrightnessView().findViewById(R.id.brightness_icon),
                 (ToggleSlider) mQsPanelTop.getBrightnessView().findViewById(R.id.brightness_slider));
+
+        mAudioManager = (AudioManager) getContext().getSystemService(Context.AUDIO_SERVICE);
+        mVolumeSlider = (SeekBar) mQsPanelTop.getBrightnessView().findViewById(R.id.qs_volume_slider);
+        if (mVolumeSlider != null && mAudioManager != null) {
+            mVolumeSlider.setMax(mAudioManager.getStreamMaxVolume(AudioManager.STREAM_RING));
+            mVolumeSlider.setProgress(mAudioManager.getStreamVolume(AudioManager.STREAM_RING));
+            mVolumeSlider.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+                @Override
+                public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
+                    if (fromUser) {
+                        mAudioManager.setStreamVolume(AudioManager.STREAM_RING, progress, 0);
+                    }
+                }
+
+                @Override
+                public void onStartTrackingTouch(SeekBar seekBar) {}
+
+                @Override
+                public void onStopTrackingTouch(SeekBar seekBar) {}
+            });
+        }
 
         mDetailDoneButton.setOnClickListener(new OnClickListener() {
             @Override
@@ -405,6 +430,9 @@ public class QSDragPanel extends QSPanel implements View.OnDragListener, View.On
             mBrightnessController.registerCallbacks();
         } else {
             mBrightnessController.unregisterCallbacks();
+        }
+        if (listening && mVolumeSlider != null && mAudioManager != null) {
+            mVolumeSlider.setProgress(mAudioManager.getStreamVolume(AudioManager.STREAM_RING));
         }
     }
 
