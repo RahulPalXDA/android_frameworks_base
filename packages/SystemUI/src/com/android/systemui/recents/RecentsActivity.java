@@ -358,6 +358,12 @@ public class RecentsActivity extends Activity {
         overridePendingTransition(0, 0);
     }
 
+    /** Called by RecentsResizeTaskDialog when closing Recents without animation. */
+    void dismissRecentsToHomeWithoutTransitionAnimation() {
+        finish();
+        overridePendingTransition(0, 0);
+    }
+
     @Override
     public void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
