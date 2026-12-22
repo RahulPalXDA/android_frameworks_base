@@ -25,6 +25,7 @@ import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
+import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.os.SystemClock;
 import android.os.UserHandle;
@@ -54,21 +55,22 @@ import com.android.systemui.recents.model.TaskStack;
 import java.util.ArrayList;
 
 /**
- * Vanilla AOSP Material dark list Recents switcher (icon and app name only)
- * for low-RAM and D-pad / keypad navigation.
+ * Lightweight Material list Recents switcher styled like the Trebuchet app
+ * drawer floating over the live wallpaper, for low-RAM and keypad use.
  */
 public class RecentsActivity extends Activity {
 
     private static final int MAX_VISIBLE_TASKS = 16;
 
-    // Android 6.0.1 Material dark palette (colors_material.xml)
-    private static final int COLOR_BG = 0xFF303030;          // material_grey_850
-    private static final int COLOR_APP_BAR = 0xFF212121;     // material_grey_900
-    private static final int COLOR_ROW_FOCUSED = 0xFF424242; // material_grey_800
-    private static final int COLOR_DIVIDER = 0xFF404040;
-    private static final int COLOR_ACCENT = 0xFF80CBC4;      // material_deep_teal_200
-    private static final int COLOR_TEXT_PRIMARY = 0xFFFFFFFF;
-    private static final int COLOR_TEXT_SECONDARY = 0xFFBDBDBD;
+    // Android 6.0.1 Material light drawer palette over transparent wallpaper window
+    private static final int COLOR_SCRIM = 0x40000000;
+    private static final int COLOR_PANEL = 0xF2FAFAFA;
+    private static final int COLOR_PANEL_BORDER = 0x22000000;
+    private static final int COLOR_ROW_FOCUSED = 0x1F000000;
+    private static final int COLOR_DIVIDER = 0x14000000;
+    private static final int COLOR_ACCENT = 0xFF009688;
+    private static final int COLOR_TEXT_PRIMARY = 0xDE000000;
+    private static final int COLOR_TEXT_SECONDARY = 0x8A000000;
 
     RecentsConfiguration mConfig;
     long mLastTabKeyEventTime;
@@ -116,26 +118,44 @@ public class RecentsActivity extends Activity {
     private View buildContentView() {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(COLOR_BG);
+        root.setBackgroundColor(COLOR_SCRIM);
+        root.setFitsSystemWindows(true);
+        root.setPadding(dp(8), dp(8), dp(8), dp(8));
         root.setLayoutParams(new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        // Flat Material dark app bar
+        // Floating drawer panel over wallpaper (matches Trebuchet AllApps card)
+        LinearLayout panel = new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        GradientDrawable panelBg = new GradientDrawable();
+        panelBg.setColor(COLOR_PANEL);
+        panelBg.setCornerRadius(dp(2));
+        panelBg.setStroke(1, COLOR_PANEL_BORDER);
+        panel.setBackground(panelBg);
+        panel.setClipToOutline(true);
+        root.addView(panel, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        // Clean header inside drawer card
         TextView title = new TextView(this);
         title.setText("Recent apps");
         title.setTextColor(COLOR_TEXT_PRIMARY);
-        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
         title.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         title.setGravity(Gravity.CENTER_VERTICAL);
         title.setSingleLine(true);
-        title.setBackgroundColor(COLOR_APP_BAR);
-        title.setPadding(dp(16), 0, dp(16), 0);
-        root.addView(title, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(40)));
+        title.setPadding(dp(12), 0, dp(12), 0);
+        panel.addView(title, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(36)));
 
-        // Flat Material list (icon + app name only)
+        View headerDivider = new View(this);
+        headerDivider.setBackgroundColor(COLOR_DIVIDER);
+        panel.addView(headerDivider, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 1));
+
+        // Icon + app name list
         mListView = new ListView(this);
-        mListView.setBackgroundColor(COLOR_BG);
+        mListView.setBackgroundColor(Color.TRANSPARENT);
         mListView.setDivider(new ColorDrawable(COLOR_DIVIDER));
         mListView.setDividerHeight(1);
         mListView.setSelector(new ColorDrawable(Color.TRANSPARENT));
@@ -143,7 +163,7 @@ public class RecentsActivity extends Activity {
         mListView.setFocusable(false);
         mListView.setFocusableInTouchMode(false);
         mListView.setOverScrollMode(View.OVER_SCROLL_NEVER);
-        mListView.setCacheColorHint(COLOR_BG);
+        mListView.setCacheColorHint(Color.TRANSPARENT);
         mAdapter = new TaskListAdapter();
         mListView.setAdapter(mAdapter);
         mListView.setOnItemClickListener(new AdapterView.OnItemClickListener() {
@@ -153,7 +173,7 @@ public class RecentsActivity extends Activity {
                 launchTaskAt(position);
             }
         });
-        root.addView(mListView, new LinearLayout.LayoutParams(
+        panel.addView(mListView, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
         // Empty state using AOSP string
@@ -164,7 +184,7 @@ public class RecentsActivity extends Activity {
         mEmptyView.setGravity(Gravity.CENTER);
         mEmptyView.setPadding(dp(16), 0, dp(16), 0);
         mEmptyView.setVisibility(View.GONE);
-        root.addView(mEmptyView, new LinearLayout.LayoutParams(
+        panel.addView(mEmptyView, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
         return root;
@@ -336,8 +356,8 @@ public class RecentsActivity extends Activity {
 
         Window window = getWindow();
         if (window != null) {
-            window.setStatusBarColor(COLOR_APP_BAR);
-            window.setNavigationBarColor(COLOR_BG);
+            window.setStatusBarColor(COLOR_SCRIM);
+            window.setNavigationBarColor(COLOR_SCRIM);
         }
         setContentView(buildContentView());
 
@@ -486,8 +506,8 @@ public class RecentsActivity extends Activity {
                 row = new LinearLayout(RecentsActivity.this);
                 row.setOrientation(LinearLayout.HORIZONTAL);
                 row.setGravity(Gravity.CENTER_VERTICAL);
-                row.setMinimumHeight(dp(48));
-                row.setPadding(0, 0, dp(16), 0);
+                row.setMinimumHeight(dp(44));
+                row.setPadding(0, 0, dp(12), 0);
 
                 indicator = new View(RecentsActivity.this);
                 row.addView(indicator, new LinearLayout.LayoutParams(
@@ -495,15 +515,15 @@ public class RecentsActivity extends Activity {
 
                 icon = new ImageView(RecentsActivity.this);
                 icon.setScaleType(ImageView.ScaleType.FIT_CENTER);
-                LinearLayout.LayoutParams iconLp = new LinearLayout.LayoutParams(dp(32), dp(32));
-                iconLp.leftMargin = dp(13);
-                iconLp.rightMargin = dp(16);
+                LinearLayout.LayoutParams iconLp = new LinearLayout.LayoutParams(dp(28), dp(28));
+                iconLp.leftMargin = dp(11);
+                iconLp.rightMargin = dp(12);
                 row.addView(icon, iconLp);
 
                 label = new TextView(RecentsActivity.this);
                 label.setSingleLine(true);
                 label.setEllipsize(TextUtils.TruncateAt.END);
-                label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+                label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
                 label.setTypeface(Typeface.create("sans-serif", Typeface.NORMAL));
                 LinearLayout.LayoutParams labelLp = new LinearLayout.LayoutParams(
                         0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
@@ -520,7 +540,7 @@ public class RecentsActivity extends Activity {
             label.setText(getTaskLabel(task));
 
             boolean selected = (position == mSelectedIndex);
-            row.setBackgroundColor(selected ? COLOR_ROW_FOCUSED : COLOR_BG);
+            row.setBackgroundColor(selected ? COLOR_ROW_FOCUSED : Color.TRANSPARENT);
             indicator.setBackgroundColor(selected ? COLOR_ACCENT : Color.TRANSPARENT);
             label.setTextColor(COLOR_TEXT_PRIMARY);
             return row;
